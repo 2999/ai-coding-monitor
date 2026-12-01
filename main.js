@@ -384,7 +384,11 @@ app.on('web-contents-created', (_event, contents) => {
         installGuestScripts(contents, 'late');
       }, 8000);
     });
-    contents.on('did-start-loading', () => {
+    // `did-start-loading` also fires for subframes (the dashboards create a
+    // throwaway about:blank iframe about once a minute), so use the navigation
+    // event and only reset state for real main-frame navigations.
+    contents.on('did-start-navigation', (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return;
       const state = guestStateOf(contents);
       state.loaded = false;
       state.lateInstalled = false;

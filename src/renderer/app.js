@@ -276,6 +276,8 @@ function ensurePage(favorite) {
     title: '',
     error: null,
     thumbPending: false,
+    // The src was just set, so a main-frame navigation is already on its way.
+    navigating: true,
   };
   state.pages.set(favorite.id, record);
 
@@ -288,7 +290,13 @@ function ensurePage(favorite) {
     }
   });
 
-  view.addEventListener('did-start-loading', () => {
+  // `did-start-loading` also fires for subframes: the dashboards create a
+  // throwaway about:blank iframe about once a minute, which used to make the
+  // loading placeholder flash as if the page had reloaded. Only a real
+  // main-frame navigation counts; `isInPlace` covers pushState/fragment links.
+  view.addEventListener('did-start-navigation', (event) => {
+    if (!event.isMainFrame || event.isInPlace) return;
+    record.navigating = true;
     record.error = null;
     if (state.currentId === favorite.id) {
       setLoading(true);
@@ -298,13 +306,17 @@ function ensurePage(favorite) {
   });
 
   view.addEventListener('did-stop-loading', () => {
+    const finishedMainFrame = record.navigating;
+    record.navigating = false;
     if (state.currentId === favorite.id) {
       setLoading(false);
       hidePageLoading(favorite.id);
-      scheduleCaptureThumb(favorite.id, record);
-      if (!state.warmed) {
-        state.warmed = true;
-        setTimeout(warmPages, 900);
+      if (finishedMainFrame) {
+        scheduleCaptureThumb(favorite.id, record);
+        if (!state.warmed) {
+          state.warmed = true;
+          setTimeout(warmPages, 900);
+        }
       }
     }
     updateTopbar();
@@ -341,6 +353,7 @@ function ensurePage(favorite) {
   view.addEventListener('did-fail-load', (event) => {
     if (!event.isMainFrame) return;
     if (event.errorCode === -3) return; // aborted by a new navigation
+    record.navigating = false;
     record.error = {
       code: event.errorCode,
       description: event.errorDescription || '无法加载该页面',
@@ -355,6 +368,7 @@ function ensurePage(favorite) {
 
   view.addEventListener('render-process-gone', () => {
     record.ready = false;
+    record.navigating = false;
     record.error = { code: 0, description: '页面进程意外退出', url: record.url };
     if (state.currentId === favorite.id) {
       hidePageLoading(favorite.id, { force: true });
