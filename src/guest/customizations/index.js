@@ -5,6 +5,7 @@ const customizations = [
   require('./header-refresh'),
   require('./status-columns'),
   require('./sidebar-order'),
+  require('./sidebar-width'),
   require('./usage-cost-cny'),
   require('./usage-filter-bottom'),
   require('./usage-time-range-today'),
