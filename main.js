@@ -284,16 +284,51 @@ function isAuthUrl(url) {
   }
 }
 
-function installGuestScripts(contents) {
+const guestState = new WeakMap();
+
+function guestStateOf(contents) {
+  let state = guestState.get(contents);
+  if (!state) {
+    state = { loaded: false, lateInstalled: false, fallbackTimer: 0 };
+    guestState.set(contents, state);
+  }
+  return state;
+}
+
+function installGuestScripts(contents, phase = 'late') {
   let url;
   try {
     url = new URL(contents.getURL());
   } catch {
     return;
   }
+  const state = guestStateOf(contents);
+  if (phase === 'late') state.lateInstalled = true;
   for (const customization of guestCustomizations.matching(url)) {
-    contents.executeJavaScript(customization.script).catch(() => {});
+    const early = customization.early === true;
+    if (early !== (phase === 'early')) continue;
+    const source =
+      phase === 'early' ? customization.script : deferCustomization(customization.script);
+    contents.executeJavaScript(source).catch(() => {});
   }
+}
+
+// Cosmetic DOM work (reordering menus/cards, adding buttons) competes with the
+// page's own bootstrap if it runs while the site is still rendering. Only the
+// CSS-only customizations are injected at dom-ready (they are free and prevent
+// a layout shift); everything else waits for the load event and then runs when
+// the guest's main thread is idle.
+function deferCustomization(script) {
+  return `(function () {
+    var run = function () {
+${script}
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      window.setTimeout(run, 200);
+    }
+  })();`;
 }
 
 function handleGuestPopup(guest, url, disposition) {
@@ -336,8 +371,39 @@ function handleGuestPopup(guest, url, disposition) {
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() === 'webview') {
     contents.setUserAgent(CHROME_UA);
-    contents.on('dom-ready', () => installGuestScripts(contents));
-    contents.on('did-navigate-in-page', () => installGuestScripts(contents));
+    contents.on('dom-ready', () => {
+      const state = guestStateOf(contents);
+      state.loaded = false;
+      state.lateInstalled = false;
+      installGuestScripts(contents, 'early');
+      // A hanging subresource can delay the load event indefinitely; make sure
+      // the deferred customizations still show up.
+      clearTimeout(state.fallbackTimer);
+      state.fallbackTimer = setTimeout(() => {
+        if (contents.isDestroyed() || state.lateInstalled) return;
+        installGuestScripts(contents, 'late');
+      }, 8000);
+    });
+    contents.on('did-start-loading', () => {
+      const state = guestStateOf(contents);
+      state.loaded = false;
+      state.lateInstalled = false;
+      clearTimeout(state.fallbackTimer);
+    });
+    contents.on('did-finish-load', () => {
+      const state = guestStateOf(contents);
+      state.loaded = true;
+      installGuestScripts(contents, 'late');
+    });
+    contents.on('did-stop-loading', () => {
+      const state = guestStateOf(contents);
+      state.loaded = true;
+      // did-finish-load already injected for this navigation.
+      if (!state.lateInstalled) installGuestScripts(contents, 'late');
+    });
+    contents.on('did-navigate-in-page', () => {
+      if (guestStateOf(contents).loaded) installGuestScripts(contents, 'late');
+    });
     contents.on('before-input-event', (event, input) => {
       handleKey(mainWindow, event, input);
     });

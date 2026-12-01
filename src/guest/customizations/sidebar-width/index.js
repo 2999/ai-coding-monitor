@@ -9,6 +9,9 @@ const EXTRA_HOSTS = ['codex.svips.org'];
 
 module.exports = {
   id: 'sidebar-width',
+  // CSS-only, so it is injected at dom-ready: it costs nothing and prevents
+  // the sidebar from being rendered at its original width first.
+  early: true,
   matches(url) {
     return matchesHost(url.hostname) || EXTRA_HOSTS.includes(url.hostname);
   },

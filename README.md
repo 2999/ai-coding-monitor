@@ -107,11 +107,11 @@ customizations/
 ├── index.js          # 注册表：收集所有定制模块
 ├── hosts.js          # 共享域名匹配
 └── <name>/
-    ├── index.js      # 元信息：id、matches(url)、要注入的脚本
+    ├── index.js      # 元信息：id、matches(url)、early、要注入的脚本
     └── inject.js     # 页面内执行的脚本，只关心自己的 DOM 逻辑
 ```
 
-主进程只负责在 webview `dom-ready` / `did-navigate-in-page` 时调用注册表，按 URL 匹配后注入对应脚本，不包含任何具体站点或页面的逻辑。新增定制时只需新建一个目录并在 `customizations/index.js` 中登记。
+主进程只负责按 webview 的生命周期调用注册表，按 URL 匹配后注入对应脚本，不包含任何具体站点或页面的逻辑。为了不让定制拖慢首屏：纯 CSS 的定制（`early: true`）在 `dom-ready` 立即注入，避免页面先按原样式渲染再跳变；其余定制等页面 `load` 之后、渲染线程空闲时才执行（站内路由触发的定制同样延后）。新增定制时只需新建一个目录并在 `customizations/index.js` 中登记。
 
 目前已有的定制：
 
