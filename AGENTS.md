@@ -35,16 +35,19 @@ webview 从创建到首帧绘制之间有约 1–2s 的空白期，不能把纯�
 - 由 `#page-loading` 占位层覆盖：有历史缩略图时模糊铺底，否则显示图标 + 名称 + 域名 + 进度条。
 - 由 `showPageLoading(favorite)` / `hidePageLoading(id)` 管理：
   - 激活一个 `!ready` 或 `isLoading()` 的页面时**立即**显示，早于任何加载事件。
+  - 只在**主 frame** 的导航开始时显示：用 `did-start-navigation` 判断 `isMainFrame && !isInPlace`，不要用 `did-start-loading`。
   - `did-stop-loading` 时隐藏；最短显示 `LOADING_MIN_MS`（320ms）防闪烁，最长 `LOADING_MAX_MS`（12s）兜底。
   - 用 `state.pendingId` 忽略过期的加载事件，快速来回切换时不能把新页的占位提前关掉。
   - 出错（`did-fail-load` / `render-process-gone`）/ 回首页时强制隐藏，交给错误层。
+- **子 frame 的加载不算页面刷新。** 这些站点的页面会周期性创建临时 iframe（例如 `sub.ap-sub.top` 每分钟一次 `about:blank`），`did-start-loading` / `did-stop-loading` 对子 frame 同样会触发；若直接用它驱动占位层，占位会每分钟闪一次，看起来像页面在自动刷新。
+  - 缩略图截取、`warmPages()` 这类“主页面加载完成”才该做的事，也要用主 frame 的 `navigating` 标记门控，不能被子 frame 的 `did-stop-loading` 触发。
 - 占位层的 `z-index` 必须低于收藏栏、页面总览、设置和 HUD，不能挡住应用自己的交互。
 - 已就绪的常驻页切回来时不要显示占位（内容本来就在），否则会有多余闪烁。
 
 ### 2. 常驻页与后台预热
 
 - `residentLimit` 是同时保留的页面上限（0–5），语义不能悄悄改变。
-- 当前页 `did-stop-loading` 稳定后，再调用 `warmPages()` 预热其他收藏：**串行、间隔约 1.8s**，每次只补到 `residentLimit`，避免和首屏抢带宽。
+- 当前页**主 frame** 加载稳定后，再调用 `warmPages()` 预热其他收藏：**串行、间隔约 1.8s**，每次只补到 `residentLimit`，避免和首屏抢带宽。
 - 预热出来的页面要加入 `state.lru`，否则会在下一次切换时被立刻淘汰。
 - webview 必须带 `webpreferences="backgroundThrottling=no"`，否则隐藏页会被 Chrome 深度节流，切回来需要重新补帧。
 - `evictPages()` 只淘汰「非当前页」中最久未用的；不要为了省内存提前销毁刚加载好的页面。
@@ -92,6 +95,7 @@ webview 从创建到首帧绘制之间有约 1–2s 的空白期，不能把纯�
 - [ ] 首帧前没有新增同步 DOM 扫描、布局读取或大段脚本执行。
 - [ ] 新页面在首帧前有占位，不露白屏。
 - [ ] 页面切换/刷新/报错时占位能正确显示和关闭，不会卡住。
+- [ ] 子 frame 的周期性加载不会触发占位层、缩略图截取或预热。
 - [ ] 后台页没有被不必要地销毁，预热数量不超过 `residentLimit`。
 - [ ] 昂贵操作（截图、编码、批量 DOM）已串行且空闲执行。
 - [ ] 定制默认在 load 后空闲执行，只有纯 CSS 才 `early`。
