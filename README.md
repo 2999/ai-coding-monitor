@@ -10,6 +10,7 @@
 - **循环切换**：`⌃Tab` / `⌃⇧Tab` 在收藏间来回切，底部浮层显示当前页和位置。
 - **页面总览**：`⌘⇧Space` 平铺所有收藏的实时缩略图，可直接搜索、方向键选择、回车打开。
 - **数字直切**：`⌘1` ~ `⌘9` 直接跳到第 N 个收藏。
+- **切换不白屏**：页面首帧就绪前显示上次的缩略图或图标占位；常驻页面会在后台预热，切回来接近即时。
 - **悬浮顶栏**：鼠标移到窗口顶部才显示前进/后退/刷新和地址栏，平时让出内容空间；`⌘L` 可键盘聚焦地址栏。
 - **临时访问**：地址栏可以随时输入任意网址在当前页打开，不会改动收藏本身。
 - **菜单栏图标**：点击系统菜单栏的图标会列出全部收藏，选中某一项即可唤起窗口并切换到对应页面；菜单里还能打开页面总览、设置或退出应用。
@@ -82,6 +83,7 @@ open -a "AI Coding Monitor"
 │   │       ├── header-refresh/  # 给页面顶栏加“刷新”按钮
 │   │       ├── status-columns/  # 调整“中转站渠道状态”表格列顺序
 │   │       ├── sidebar-order/   # 调整左侧菜单顺序
+│   │       ├── sidebar-width/   # 收窄左侧侧边栏宽度
 │   │       ├── usage-cost-cny/  # 显示总消费折算的人民币金额
 │   │       ├── usage-filter-bottom/ # 把“API 密钥”筛选卡片移到明细表格下方
 │   │       ├── usage-time-range-today/ # 若默认时间范围不是“今天”则自动切换到“今天”
@@ -116,6 +118,7 @@ customizations/
 - `header-refresh`：在页面顶栏公告图标左侧添加“刷新”按钮，点击时触发页面自带的刷新。支持原有面板和 `codex.aitoken521.com/usage`、`codex.svips.org/usage` 用量页。
 - `status-columns`：把“中转站渠道状态”表格的“可用率趋势”列移动到“渠道”列之后；兼容 `/status/` 直接访问和 `/custom/status` 的同源 iframe 嵌入。
 - `sidebar-order`：把左侧菜单的“渠道状态”移到“使用记录”之后，让用量和渠道状态相邻；Vue 重新渲染时会自动重排。
+- `sidebar-width`：把左侧侧边栏从 16rem（256px）收窄到 10.625rem（170px），同时调整内容区的左边距；折叠态（72px）不受影响。支持 New API 面板（`ap-sub.top`、`svips.org`）和 `codex.svips.org`。
 - `usage-cost-cny`：在 `codex.aitoken521.com/usage`、`codex.svips.org/usage` 的“总消费”卡片中，在“标准”下方显示 `换算 ￥xx =$total/2.5`，其中 `xx` 为实际总消费除以 2.5 的结果。
 - `usage-charts-bottom`：把用量页的“模型分布”“分组使用分布”“端点分布”“Token 使用趋势”四张图表移到使用明细表格（含分页栏）下方，让明细优先显示。支持 New API 面板的 `/usage`（`ap-sub.top`、`svips.org`）和 `codex.svips.org/usage`。
 - `usage-filter-bottom`：把用量页中以“API 密钥”为首个筛选项的筛选卡片移到使用明细表格（含分页栏）下方，两个定制同时生效时顺序为“表格 → 筛选卡片 → 图表”。支持 New API 面板的 `/usage`（`ap-sub.top`、`svips.org`）和 `codex.svips.org/usage`。

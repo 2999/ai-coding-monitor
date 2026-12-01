@@ -38,6 +38,10 @@ const homeSecondary = $('#home-secondary');
 const pageError = $('#page-error');
 const errDesc = $('#err-desc');
 const errUrl = $('#err-url');
+const pageLoading = $('#page-loading');
+const pageLoadingIcon = $('#page-loading-icon');
+const pageLoadingName = $('#page-loading-name');
+const pageLoadingHost = $('#page-loading-host');
 const toastEl = $('#toast');
 
 const state = {
@@ -56,6 +60,13 @@ const state = {
   hudTimer: 0,
   toastTimer: 0,
   railHideTimer: 0,
+  pendingId: null,
+  loadingShownAt: 0,
+  loadingTimer: 0,
+  revealTimer: 0,
+  captureQueue: [],
+  capturing: false,
+  warmed: false,
   ready: false,
 };
 
@@ -213,6 +224,14 @@ async function boot() {
 
   state.ready = true;
   pickStartupPage();
+
+  // Warm the resident pages once the first page has had time to settle, even
+  // if it failed to load (did-stop-loading would normally trigger this).
+  setTimeout(() => {
+    if (state.warmed) return;
+    state.warmed = true;
+    warmPages();
+  }, 6500);
 }
 
 function pickStartupPage() {
@@ -243,6 +262,9 @@ function ensurePage(favorite) {
   view.dataset.id = favorite.id;
   view.setAttribute('partition', PARTITION);
   view.setAttribute('allowpopups', '');
+  // Keep background pages running at full speed so switching back does not
+  // resume from a throttled/frozen state (Chrome throttles hidden pages hard).
+  view.setAttribute('webpreferences', 'backgroundThrottling=no');
   view.setAttribute('src', favorite.url);
 
   const record = {
@@ -271,13 +293,19 @@ function ensurePage(favorite) {
     if (state.currentId === favorite.id) {
       setLoading(true);
       updateError();
+      showPageLoading(favorite);
     }
   });
 
   view.addEventListener('did-stop-loading', () => {
     if (state.currentId === favorite.id) {
       setLoading(false);
-      setTimeout(() => captureThumb(favorite.id, record), 700);
+      hidePageLoading(favorite.id);
+      scheduleCaptureThumb(favorite.id, record);
+      if (!state.warmed) {
+        state.warmed = true;
+        setTimeout(warmPages, 900);
+      }
     }
     updateTopbar();
   });
@@ -320,6 +348,7 @@ function ensurePage(favorite) {
     };
     if (state.currentId === favorite.id) {
       setLoading(false);
+      hidePageLoading(favorite.id, { force: true });
       updateError();
     }
   });
@@ -327,7 +356,10 @@ function ensurePage(favorite) {
   view.addEventListener('render-process-gone', () => {
     record.ready = false;
     record.error = { code: 0, description: '页面进程意外退出', url: record.url };
-    if (state.currentId === favorite.id) updateError();
+    if (state.currentId === favorite.id) {
+      hidePageLoading(favorite.id, { force: true });
+      updateError();
+    }
   });
 
   pageLayer.appendChild(view);
@@ -367,6 +399,31 @@ function evictPages() {
   }
 }
 
+// Preload the other resident pages in the background, one at a time, after the
+// current page has settled. Switching to them then costs a repaint instead of a
+// full cold navigation (which is what the white screen really is).
+function warmPages() {
+  const limit = residentLimit();
+  if (limit <= 0 || state.pages.size >= limit) return;
+
+  const queue = state.favorites
+    .filter((favorite) => !state.pages.has(favorite.id) && favorite.id !== state.currentId)
+    .slice(0, limit - state.pages.size);
+
+  const step = () => {
+    const favorite = queue.shift();
+    if (!favorite) return;
+    if (residentLimit() <= 0 || state.pages.size >= residentLimit()) return;
+    if (!state.pages.has(favorite.id) && state.favorites.some((item) => item.id === favorite.id)) {
+      ensurePage(favorite);
+      if (!state.lru.includes(favorite.id)) state.lru.push(favorite.id);
+    }
+    if (queue.length) setTimeout(step, 1800);
+  };
+
+  setTimeout(step, 600);
+}
+
 async function captureThumb(id, record) {
   if (!record || record.thumbPending || !record.ready) return;
   record.thumbPending = true;
@@ -383,6 +440,34 @@ async function captureThumb(id, record) {
     /* capture is best-effort */
   } finally {
     record.thumbPending = false;
+  }
+}
+
+// capturePage() forces a compositor readback and can stall the page for a
+// moment. Serialize the captures and run them while the app is idle so a
+// freshly loaded page does not hitch right after it becomes visible.
+function scheduleCaptureThumb(id, record) {
+  if (!record || !record.ready) return;
+  if (state.captureQueue.some((item) => item.id === id)) return;
+  state.captureQueue.push({ id, record });
+  pumpCaptureQueue();
+}
+
+function pumpCaptureQueue() {
+  if (state.capturing) return;
+  const next = state.captureQueue.shift();
+  if (!next) return;
+  state.capturing = true;
+  const run = () => {
+    captureThumb(next.id, next.record).finally(() => {
+      state.capturing = false;
+      pumpCaptureQueue();
+    });
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 2500 });
+  } else {
+    setTimeout(run, 300);
   }
 }
 
@@ -410,7 +495,7 @@ function activate(id, options = {}) {
   if (previousId) {
     const previous = state.pages.get(previousId);
     if (previous) {
-      captureThumb(previousId, previous);
+      scheduleCaptureThumb(previousId, previous);
       previous.wv.classList.remove('active');
     }
   }
@@ -434,7 +519,13 @@ function activate(id, options = {}) {
 
   if (!state.settingsOpen) setTimeout(focusPage, 0);
 
-  if (record.ready) setLoading(record.wv.isLoading());
+  if (!record.ready || record.wv.isLoading()) {
+    showPageLoading(favorite);
+    setLoading(true);
+  } else {
+    hidePageLoading(undefined, { force: true });
+    setLoading(false);
+  }
 }
 
 function showHome() {
@@ -442,6 +533,7 @@ function showHome() {
   for (const record of state.pages.values()) record.wv.classList.remove('active');
   state.currentId = null;
   setLoading(false);
+  hidePageLoading(undefined, { force: true });
   hideError();
   renderRail();
   renderHome();
@@ -457,6 +549,7 @@ function reloadActive() {
   record.error = null;
   updateError();
   setLoading(true);
+  showPageLoading(favorite);
   try {
     if (hadError) record.wv.loadURL(record.url || favorite.url);
     else record.wv.reload();
@@ -516,6 +609,60 @@ function cycle(direction) {
 
 function setLoading(loading) {
   topbar.classList.toggle('loading', Boolean(loading));
+}
+
+// The guest webview paints white until the site's first frame is ready. Cover
+// it with the page's last thumbnail (blurred) or a branded skeleton so the
+// blank white period is never visible. The overlay is removed as soon as the
+// page stops loading, with a short minimum so it does not flicker.
+const LOADING_MIN_MS = 320;
+const LOADING_MAX_MS = 12000;
+
+function showPageLoading(favorite) {
+  if (!favorite) return;
+  clearTimeout(state.loadingTimer);
+  clearTimeout(state.revealTimer);
+
+  state.pendingId = favorite.id;
+  state.loadingShownAt = performance.now();
+
+  renderAvatar(pageLoadingIcon, favorite);
+  pageLoadingName.textContent = favorite.name;
+  pageLoadingHost.textContent = hostOf(favorite.url);
+
+  const shot = state.thumbs.get(favorite.id);
+  pageLoading.classList.toggle('has-shot', Boolean(shot));
+  pageLoading.style.backgroundImage = shot ? `url("${shot}")` : '';
+
+  pageLoading.hidden = false;
+
+  // Never let the placeholder get stuck if the page stalls.
+  state.loadingTimer = setTimeout(() => {
+    hidePageLoading(favorite.id, { force: true });
+  }, LOADING_MAX_MS);
+}
+
+function hidePageLoading(id, options = {}) {
+  if (pageLoading.hidden) return;
+  if (id && state.pendingId !== id) return;
+  if (!id && state.pendingId && !options.force) return;
+
+  clearTimeout(state.loadingTimer);
+  clearTimeout(state.revealTimer);
+
+  const elapsed = performance.now() - (state.loadingShownAt || 0);
+  const wait = options.force ? 0 : Math.max(0, LOADING_MIN_MS - elapsed);
+
+  const finish = () => {
+    if (id && state.pendingId !== id) return;
+    pageLoading.hidden = true;
+    pageLoading.classList.remove('has-shot');
+    pageLoading.style.backgroundImage = '';
+    state.pendingId = null;
+  };
+
+  if (wait > 0) state.revealTimer = setTimeout(finish, wait);
+  else finish();
 }
 
 function updateTopbar() {
@@ -762,7 +909,7 @@ function closeRailNow() {
 
 function captureAllThumbs() {
   for (const [id, record] of state.pages.entries()) {
-    if (!state.thumbs.has(id)) captureThumb(id, record);
+    if (!state.thumbs.has(id)) scheduleCaptureThumb(id, record);
   }
 }
 
