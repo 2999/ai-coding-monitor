@@ -2,6 +2,8 @@
 // Each customization owns its matching rules and page script; the main
 // process does not need to know about individual sites or pages.
 const customizations = [
+  require('./sub-ap-hide'),
+  require('./sub-ap-cleanup'),
   require('./header-refresh'),
   require('./status-columns'),
   require('./sidebar-order'),
